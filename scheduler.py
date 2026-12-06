@@ -40,10 +40,10 @@ def pickDate(assignment):
 def shortName(courseName):
     """eClass 과목 이름을 일정 제목에 쓰기 좋게 줄임
     '과목명 01분반_...' → '과목명'
-    '[OO센터] 202n년 교육명 nn분반(...)' → '교육명' (비교과 과목의 기관 표시와 연도도 뺌)"""
+    '[OO센터] 202n년 교육명 nn분반(...)' → '교육명' (비교과 과목의 기관 표시와 연도 등 뺌)"""
     short = re.sub(r'[\s_]*\(?\d+분반.*$', '', courseName)   # 분반 번호부터 뒤를 잘라 냄
     short = re.sub(r'^\s*[\[(][^\])]*[\])]\s*', '', short)   # 맨 앞 [OO센터], (OO센터) 표시
-    short = re.sub(r'^\d{4}(년|-\d)\s*', '', short)          # 맨 앞 '202n년', '202n-2' 같은 연도·학기
+    short = re.sub(r'^\d{4}(년|-\d)\s*', '', short)          # 맨 앞 '202n년', '202n-n' 같은 연도·학기
     short = short.strip(' _')
     return short or courseName
 
@@ -79,30 +79,41 @@ def getAssignments(includePast=False):
             if date is None:
                 undated.append((label, a.name))
             elif includePast or date >= now:
-                assignments.append({'course': label, 'name': a.name, 'date': date, 'kind': kind})
+                assignments.append({'id': str(a.id), 'course': label, 'name': a.name,
+                                    'date': date, 'kind': kind})
 
     assignments.sort(key=lambda x: x['date'])
     return assignments, undated, skipped
 
 
-def grabDescriptions(googCalendar):
-    events = googCalendar.getEvents()
-    descs = []
-    for event in events:
+def grabExisting(googCalendar):
+    """구글 캘린더에 앞으로 일정을 과제 번호별, 이름별로 정리
+    개선: 일정에 저장해 둔 eClass 과제 번호로 어느 과제의 일정인지 찾아 변경"""
+    byId, byName = {}, {}
+    for event in googCalendar.getEvents():
         # 원본 버그: 캘린더에 앞으로의 일정이 없으면 getEvents()가 문자열을 돌려줘서 여기서 멈춤
         if not isinstance(event, dict):
             continue
-        try:
-            if event['description'] != 'description' and 'confidentiality notice' not in event['description'].lower():
-                descs.append(event['description'])
-        except KeyError:
-            pass
-    return descs
+        eclassId = event.get('extendedProperties', {}).get('private', {}).get('eclassId')
+        if eclassId:
+            byId[eclassId] = event
+        elif event.get('description'):
+            byName[event['description']] = event  # 과제 번호를 저장하기 전에 등록한 일정
+    return byId, byName
 
 
 def eventTitle(a):
     """캘린더 일정 제목: '[과목] 과제 이름 마감 (종료일 기준)'"""
     return f"[{a['course']}] {a['name']} 마감{TAGS[a['kind']]}"
+
+
+def isChanged(event, a):
+    """이미 있는 일정과 eClass 과제의 마감 시각이나 제목이 달라졌는지 확인"""
+    endText = event.get('end', {}).get('dateTime')
+    if not endText:
+        return True
+    end = datetime.datetime.fromisoformat(endText.replace('Z', '+00:00'))
+    return abs((end - a['date']).total_seconds()) >= 60 or event.get('summary') != eventTitle(a)
 
 
 def main():
@@ -118,14 +129,32 @@ def main():
             print(f"  {a['date']:%m/%d %H:%M}  {eventTitle(a)}")
     else:
         import googCalendar  # 구글 라이브러리는 실제로 등록할 때만 불러옴
-        descs = grabDescriptions(googCalendar)
+        byId, byName = grabExisting(googCalendar)
         for a in assignments:
-            if a['name'] in descs:
-                print('already made:', a['name'])
+            start = (a['date'] - datetime.timedelta(hours=1)).isoformat()
+            end = a['date'].isoformat()
+            # 일정에 과제 번호를 함께 저장 (구글 캘린더의 보이지 않는 칸 extendedProperties)
+            idInfo = ('extendedProperties', {'private': {'eclassId': a['id']}})
+
+            event, oldEvent = byId.get(a['id']), False
+            if event is None:
+                # 번호가 없는 예전 일정은 같은 과목·같은 이름일 때만 같게 봄
+                candidate = byName.get(a['name'])
+                if candidate and candidate.get('summary', '').startswith(f"[{a['course']}]"):
+                    event, oldEvent = byName.pop(a['name']), True
+
+            if event is None:
+                # 원본 createEvent()의 *args로 과제 번호를 넘김
+                googCalendar.createEvent(eventTitle(a), start, end, a['name'], '', 'Asia/Seoul', idInfo)
                 continue
-            start, end = a['date'] - datetime.timedelta(hours=1), a['date']
-            googCalendar.createEvent(eventTitle(a), start.isoformat(), end.isoformat(),
-                                     description=a['name'], timeZone='Asia/Seoul')
+
+            changed = isChanged(event, a)
+            if changed or oldEvent:  # 기한이 바뀌었거나, 예전 일정에 과제 번호를 붙여야 할 때
+                googCalendar.updateEvent(event['id'], eventTitle(a), start, end, 'Asia/Seoul', idInfo)
+            if changed:
+                print('updated:', a['name'])
+            else:
+                print('already made:', a['name'])
 
     if undated:
         print(f'\n날짜 미정 과제 {len(undated)}개 (캘린더에 등록하지 않음)')

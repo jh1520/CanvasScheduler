@@ -72,6 +72,29 @@ def createEvent(summary, start_time, end_time, description='', location='', time
     event = service.events().insert(calendarId='primary', body=event).execute()
     print ('Event created: %s' % (event.get('htmlLink')))
 
+def updateEvent(eventId, summary, start_time, end_time, timeZone='America/New_York', *args):
+    # 개선: 과제 기한이 바뀌면 이미 만든 일정의 시간과 제목을 고침
+    credentials = get_credentials()
+    service = discovery.build('calendar', 'v3', credentials=credentials)
+
+    event = {
+      'summary': summary,
+      'start': {
+        'dateTime': start_time,
+        'timeZone': timeZone,
+      },
+      'end': {
+        'dateTime': end_time,
+        'timeZone': timeZone,
+      },
+    }
+
+    for arg in args:
+        event[arg[0]] = arg[1]
+
+    event = service.events().patch(calendarId='primary', eventId=eventId, body=event).execute()
+    print ('Event updated: %s' % (event.get('htmlLink')))
+
 def get_credentials():
     creds = None
     # The file token.pickle stores the user's access and refresh tokens, and is
