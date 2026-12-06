@@ -8,9 +8,6 @@ import Keys
 # 한국 시간 (한국은 서머타임이 없어서 +9시간 고정으로 충분함)
 KST = datetime.timezone(datetime.timedelta(hours=9), 'KST')
 
-# 캘린더에서 뺄 비교과 과목: 과목명 앞에 [OO센터] 또는 (OO센터)가 붙는 형식
-EXCLUDE_COURSE_PATTERN = re.compile(r'^[\[(][^\])]*센터[\])]')
-
 # 캘린더에서 뺄 과제: 이름이 이 말로 끝나는 항목 (시험, 성적 입력용 칸)
 # 이름 중간에만 '고사'가 들어간 과제는 제출물일 수 있어서 남김
 EXCLUDE_NAME_ENDINGS = ('고사', '성적')
@@ -18,7 +15,7 @@ EXCLUDE_NAME_ENDINGS = ('고사', '성적')
 # 어떤 날짜를 썼는지 일정 제목 뒤에 붙일 표시
 # 열리는 시각(unlock_at)만 있는 항목은 수업 중 퀴즈라서 캘린더에 넣지 않음
 TAGS = {
-    'due': '',                  # 교수님이 마감일을 지정한 과제
+    'due': '',                  # 마감일을 지정한 과제
     'lock': ' (종료일 기준)',    # 마감일 없이 제출 종료만 걸린 과제
 }
 
@@ -41,8 +38,13 @@ def pickDate(assignment):
 
 
 def shortName(courseName):
-    """'과목명 01분반_...' → '과목명' 처럼 과목명 뒤의 분반 정보를 잘라 냄"""
-    short = re.sub(r'\s*\(?\d+분반.*$', '', courseName).strip()
+    """eClass 과목 이름을 일정 제목에 쓰기 좋게 줄임
+    '과목명 01분반_...' → '과목명'
+    '[OO센터] 202n년 교육명 nn분반(...)' → '교육명' (비교과 과목의 기관 표시와 연도도 뺌)"""
+    short = re.sub(r'[\s_]*\(?\d+분반.*$', '', courseName)   # 분반 번호부터 뒤를 잘라 냄
+    short = re.sub(r'^\s*[\[(][^\])]*[\])]\s*', '', short)   # 맨 앞 [OO센터], (OO센터) 표시
+    short = re.sub(r'^\d{4}(년|-\d)\s*', '', short)          # 맨 앞 '202n년', '202n-2' 같은 연도·학기
+    short = short.strip(' _')
     return short or courseName
 
 
@@ -53,17 +55,12 @@ def getAssignments(includePast=False):
 
     assignments = []  # 캘린더에 넣을 과제
     undated = []      # 날짜 정보가 하나도 없는 과제
-    skipped = {'courses': 0, 'items': 0, 'inClass': 0}  # 제외한 비교과 과목, 성적·시험 항목, 수업 중 항목 수
+    skipped = {'items': 0, 'inClass': 0}  # 제외한 성적·시험 항목, 수업 중 항목 수
 
     # 원본: get_upcoming_events() → 마감일(due_at)이 있는 과제만 나옴
-    # 개선: 이번 학기 과목을 모두 돌면서 과제 목록을 직접 가져옴
+    # 개선: 이번 학기 교과/ 비교과 과목을 모두 돌면서 과제 목록을 직접 가져옴
     for course in canvas.get_courses(enrollment_state='active'):
-        courseName = getattr(course, 'name', str(course.id))
-        if EXCLUDE_COURSE_PATTERN.match(courseName):
-            skipped['courses'] += 1
-            continue
-
-        label = shortName(courseName)
+        label = shortName(getattr(course, 'name', str(course.id)))
         try:
             courseAssignments = list(course.get_assignments())
         except CanvasException as error:
@@ -113,8 +110,7 @@ def main():
     includePast = '--all' in sys.argv  # 이미 지난 과제도 포함 (--dry-run과 함께 확인용으로 사용)
 
     assignments, undated, skipped = getAssignments(includePast)
-    print(f"제외: 비교과 과목 {skipped['courses']}개, 성적·시험 항목 {skipped['items']}개, "
-          f"수업 중 항목(열리는 시각만 있음) {skipped['inClass']}개")
+    print(f"제외: 성적·시험 항목 {skipped['items']}개, 수업 중 항목(열리는 시각만 있음) {skipped['inClass']}개")
 
     if dryRun:
         print(f'\n[테스트 모드] 캘린더에 등록할 과제 {len(assignments)}개')
