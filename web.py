@@ -3,7 +3,7 @@
 실행: python web.py  →  브라우저에서 http://127.0.0.1:5000
 - 다가오는 과제와 남은 기간, 날짜 미정 과제, 제외한 항목 수를 보여 줌
 - [지금 업데이트] 버튼을 누르면 scheduler.sync()로 구글 캘린더에 등록함
-- 내 PC에서만 열리도록 127.0.0.1에만 띄움 (토큰이 있 외부 접속 막음)
+- 내 PC에서만 열리도록 127.0.0.1에만 띄움 (토큰이 들어 있는 프로그램이라 외부 접속 막음)
 """
 import datetime
 import threading
@@ -68,6 +68,12 @@ PAGE = """<!doctype html>
   .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--tag); color: var(--muted); white-space: nowrap; }
   .tag.lock { background: var(--accent-soft); color: var(--accent); }
   .empty { color: var(--muted); margin: 0; }
+  a.task { color: inherit; text-decoration: none; border-bottom: 1px dashed var(--muted); }
+  a.task:hover { color: var(--accent); border-bottom: 1px solid var(--accent); }
+  .excluded { margin-top: 0; color: var(--ink); }
+  .excluded summary { cursor: pointer; font-weight: 600; font-size: 16px; }
+  .excluded summary span { font-weight: 400; color: var(--muted); font-size: 14px; }
+  .excluded table { margin-top: 12px; }
   .meta { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); font-size: 13px; margin-top: 20px; }
   @media (max-width: 600px) {
     .list th:nth-child(2), .list td:nth-child(2) { display: none; }
@@ -76,6 +82,8 @@ PAGE = """<!doctype html>
 </style>
 </head>
 <body>
+{# 과제 이름을 누르면 새 탭에서 그 과제의 eClass 페이지가 열림 (주소가 없으면 글자만) #}
+{% macro link(name, url) %}{% if url %}<a class="task" href="{{ url }}" target="_blank" rel="noopener" title="eClass에서 열기">{{ name }}</a>{% else %}{{ name }}{% endif %}{% endmacro %}
 <main>
   <header>
     <div>
@@ -119,7 +127,7 @@ PAGE = """<!doctype html>
           <td class="dday">{{ r.dday }}</td>
           <td class="when">{{ r.when }}</td>
           <td class="course">{{ r.course }}</td>
-          <td>{{ r.name }} {% if r.lock %}<span class="tag lock">종료일 기준</span>{% endif %}</td>
+          <td>{{ link(r.name, r.url) }} {% if r.lock %}<span class="tag lock">종료일 기준</span>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
@@ -133,18 +141,27 @@ PAGE = """<!doctype html>
   <section class="card">
     <h2>날짜 미정 ({{ undated|length }}개, 캘린더에 넣지 않음)</h2>
     <table><tbody>
-      {% for course, name in undated %}<tr><td class="course">{{ course }}</td><td>{{ name }}</td></tr>{% endfor %}
+      {% for course, name, url in undated %}<tr><td class="course">{{ course }}</td><td>{{ link(name, url) }}</td></tr>{% endfor %}
     </tbody></table>
   </section>
   {% endif %}
 
-  {% if skipped %}
-  <div class="meta">
-    <span>제외: 성적·시험 {{ skipped['items'] }}개</span>
-    <span>수업 중 퀴즈 {{ skipped.inClass }}개</span>
-    <span>화면 기준 {{ now }}</span>
-  </div>
+  {% if skipped and (skipped['items'] or skipped['inClass']) %}
+  <section class="card">
+    <details class="excluded">
+      <summary>제외한 항목 {{ skipped['items']|length + skipped['inClass']|length }}개 <span>· 캘린더에 넣지 않음, 눌러서 보기</span></summary>
+      <table>
+        <thead><tr><th>과목</th><th>과제</th><th>제외 이유</th></tr></thead>
+        <tbody>
+        {% for course, name, url in skipped['items'] %}<tr><td class="course">{{ course }}</td><td>{{ link(name, url) }}</td><td><span class="tag">성적·시험</span></td></tr>{% endfor %}
+        {% for course, name, url in skipped['inClass'] %}<tr><td class="course">{{ course }}</td><td>{{ link(name, url) }}</td><td><span class="tag">수업 중 퀴즈</span></td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </details>
+  </section>
   {% endif %}
+
+  <div class="meta"><span>화면 기준 {{ now }}</span></div>
 </main>
 </body>
 </html>
@@ -157,7 +174,7 @@ def toRow(a, now):
     dday = '오늘' if days == 0 else '내일' if days == 1 else f'D-{days}'
     when = f"{a['date']:%m/%d}({WEEKDAYS[a['date'].weekday()]}) {a['date']:%H:%M}"
     return {'dday': dday, 'soon': days <= 1, 'when': when, 'course': a['course'],
-            'name': a['name'], 'lock': a['kind'] == 'lock'}
+            'name': a['name'], 'lock': a['kind'] == 'lock', 'url': a.get('url')}
 
 
 def explain(error):

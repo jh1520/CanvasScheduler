@@ -43,7 +43,7 @@ def shortName(courseName):
     '[OO센터] 202n년 교육명 nn분반(...)' → '교육명' (비교과 과목의 기관 표시와 연도 등 뺌)"""
     short = re.sub(r'[\s_]*\(?\d+분반.*$', '', courseName)   # 분반 번호부터 뒤를 잘라 냄
     short = re.sub(r'^\s*[\[(][^\])]*[\])]\s*', '', short)   # 맨 앞 [OO센터], (OO센터) 표시
-    short = re.sub(r'^\d{4}(년|-\d)\s*', '', short)          # 맨 앞 '202n년', '202n-n' 같은 연도·학기
+    short = re.sub(r'^\d{4}(년|-\d)\s*', '', short)          # 맨 앞 '202n년', '202n-n 같은 연도·학기
     short = short.strip(' _')
     return short or courseName
 
@@ -55,7 +55,7 @@ def getAssignments(includePast=False):
 
     assignments = []  # 캘린더에 넣을 과제
     undated = []      # 날짜 정보가 하나도 없는 과제
-    skipped = {'items': 0, 'inClass': 0}  # 제외한 성적·시험 항목, 수업 중 항목 수
+    skipped = {'items': [], 'inClass': []}  # 제외한 성적·시험 항목, 수업 중 항목 (과목, 과제 이름, eClass 주소)
 
     # 원본: get_upcoming_events() → 마감일(due_at)이 있는 과제만 나옴
     # 개선: 이번 학기 교과/ 비교과 과목을 모두 돌면서 과제 목록을 직접 가져옴
@@ -68,19 +68,20 @@ def getAssignments(includePast=False):
             continue
 
         for a in courseAssignments:
+            url = getattr(a, 'html_url', None)  # 이 과제의 eClass 페이지 주소 (웹 화면 링크용)
             if a.name.strip().endswith(EXCLUDE_NAME_ENDINGS):
-                skipped['items'] += 1
+                skipped['items'].append((label, a.name, url))
                 continue
 
             date, kind = pickDate(a)
             if kind == 'unlock':  # 열리는 시각만 있음 = 수업 시간에 하는 항목
-                skipped['inClass'] += 1
+                skipped['inClass'].append((label, a.name, url))
                 continue
             if date is None:
-                undated.append((label, a.name))
+                undated.append((label, a.name, url))
             elif includePast or date >= now:
                 assignments.append({'id': str(a.id), 'course': label, 'name': a.name,
-                                    'date': date, 'kind': kind})
+                                    'date': date, 'kind': kind, 'url': url})
 
     assignments.sort(key=lambda x: x['date'])
     return assignments, undated, skipped
@@ -121,7 +122,7 @@ def sync(dryRun=False, includePast=False, log=print):
     assignments, undated, skipped = getAssignments(includePast)
     result = {'assignments': assignments, 'undated': undated, 'skipped': skipped,
               'created': [], 'updated': [], 'existing': []}
-    log(f"제외: 성적·시험 항목 {skipped['items']}개, 수업 중 항목(열리는 시각만 있음) {skipped['inClass']}개")
+    log(f"제외: 성적·시험 항목 {len(skipped['items'])}개, 수업 중 항목(열리는 시각만 있음) {len(skipped['inClass'])}개")
 
     if dryRun:
         log(f'\n[테스트 모드] 캘린더에 등록할 과제 {len(assignments)}개')
@@ -161,7 +162,7 @@ def sync(dryRun=False, includePast=False, log=print):
 
     if undated:
         log(f'\n날짜 미정 과제 {len(undated)}개 (캘린더에 등록하지 않음)')
-        for course, name in undated:
+        for course, name, _ in undated:
             log(f'  [{course}] {name}')
     return result
 
