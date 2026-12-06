@@ -116,17 +116,17 @@ def isChanged(event, a):
     return abs((end - a['date']).total_seconds()) >= 60 or event.get('summary') != eventTitle(a)
 
 
-def main():
-    dryRun = '--dry-run' in sys.argv   # 구글 캘린더에 넣지 않고 화면에만 출력
-    includePast = '--all' in sys.argv  # 이미 지난 과제도 포함 (--dry-run과 함께 확인용으로 사용)
-
+def sync(dryRun=False, includePast=False, log=print):
+    """eClass 과제를 가져와 구글 캘린더에 등록하고 결과를 돌려줌 (터미널과 웹 화면 함께 씀)"""
     assignments, undated, skipped = getAssignments(includePast)
-    print(f"제외: 성적·시험 항목 {skipped['items']}개, 수업 중 항목(열리는 시각만 있음) {skipped['inClass']}개")
+    result = {'assignments': assignments, 'undated': undated, 'skipped': skipped,
+              'created': [], 'updated': [], 'existing': []}
+    log(f"제외: 성적·시험 항목 {skipped['items']}개, 수업 중 항목(열리는 시각만 있음) {skipped['inClass']}개")
 
     if dryRun:
-        print(f'\n[테스트 모드] 캘린더에 등록할 과제 {len(assignments)}개')
+        log(f'\n[테스트 모드] 캘린더에 등록할 과제 {len(assignments)}개')
         for a in assignments:
-            print(f"  {a['date']:%m/%d %H:%M}  {eventTitle(a)}")
+            log(f"  {a['date']:%m/%d %H:%M}  {eventTitle(a)}")
     else:
         import googCalendar  # 구글 라이브러리는 실제로 등록할 때만 불러옴
         byId, byName = grabExisting(googCalendar)
@@ -146,20 +146,30 @@ def main():
             if event is None:
                 # 원본 createEvent()의 *args로 과제 번호를 넘김
                 googCalendar.createEvent(eventTitle(a), start, end, a['name'], '', 'Asia/Seoul', idInfo)
+                result['created'].append(a)
                 continue
 
             changed = isChanged(event, a)
             if changed or oldEvent:  # 기한이 바뀌었거나, 예전 일정에 과제 번호를 붙여야 할 때
                 googCalendar.updateEvent(event['id'], eventTitle(a), start, end, 'Asia/Seoul', idInfo)
             if changed:
-                print('updated:', a['name'])
+                log(f"updated: {a['name']}")
+                result['updated'].append(a)
             else:
-                print('already made:', a['name'])
+                log(f"already made: {a['name']}")
+                result['existing'].append(a)
 
     if undated:
-        print(f'\n날짜 미정 과제 {len(undated)}개 (캘린더에 등록하지 않음)')
+        log(f'\n날짜 미정 과제 {len(undated)}개 (캘린더에 등록하지 않음)')
         for course, name in undated:
-            print(f'  [{course}] {name}')
+            log(f'  [{course}] {name}')
+    return result
+
+
+def main():
+    dryRun = '--dry-run' in sys.argv   # 구글 캘린더에 넣지 않고 화면에만 출력
+    includePast = '--all' in sys.argv  # 이미 지난 과제도 포함 (--dry-run과 함께 확인용으로 사용)
+    sync(dryRun, includePast)
 
 
 if __name__ == '__main__':
